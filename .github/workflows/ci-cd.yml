@@ -68,7 +68,7 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - name: Desplegar en AWS EC2 por SSH
+      - name: Desplegar App y OpenObserve en AWS EC2 por SSH
         uses: appleboy/ssh-action@v1.1.0
         with:
           host: ${{ secrets.EC2_HOST }}
@@ -77,12 +77,28 @@ jobs:
           script: |
             set -e
             CLEAN_USER=$(printf '%s' "${{ secrets.DOCKERHUB_USERNAME }}" | tr -d '\r\n ')
+
+            docker network create devops-net || true
+
+            if [ ! "$(docker ps -q -f name=openobserve)" ]; then
+              docker rm -f openobserve || true
+              mkdir -p ~/openobserve-data
+              docker run -d --name openobserve --restart unless-stopped \
+                --network devops-net \
+                -p 5080:5080 \
+                -v ~/openobserve-data:/data \
+                -e ZO_ROOT_USER_EMAIL="${{ secrets.OPENOBSERVE_USER }}" \
+                -e ZO_ROOT_USER_PASSWORD="${{ secrets.OPENOBSERVE_PASS }}" \
+                public.ecr.aws/zinclabs/openobserve:latest
+            fi
+
             docker pull "$CLEAN_USER/parcial2-devops:latest"
             docker stop parcial2-app || true
             docker rm parcial2-app || true
             docker run -d --name parcial2-app --restart unless-stopped \
+              --network devops-net \
               -p 3000:3000 \
-              -e OPENOBSERVE_URL="${{ secrets.OPENOBSERVE_URL }}" \
+              -e OPENOBSERVE_URL="http://openobserve:5080" \
               -e OPENOBSERVE_ORG="${{ secrets.OPENOBSERVE_ORG }}" \
               -e OPENOBSERVE_STREAM="app_requests" \
               -e OPENOBSERVE_USER="${{ secrets.OPENOBSERVE_USER }}" \
