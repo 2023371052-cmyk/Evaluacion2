@@ -1,0 +1,86 @@
+name: CI/CD - App, Playwright E2E, Docker y AWS EC2
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+jobs:
+  e2e-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Instalar navegador Chromium para Playwright
+        run: npx playwright install --with-deps chromium
+
+      - name: Ejecutar pruebas E2E con Playwright
+        env:
+          CI: "true"
+        run: npm run test:e2e
+
+      - name: Subir reporte HTML de Playwright
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 7
+
+  build-and-push:
+    needs: e2e-tests
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v4
+
+      - name: Iniciar sesion en Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Construir y subir imagen Docker (Alpine)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: ${{ secrets.DOCKERHUB_USERNAME }}/parcial2-devops:latest
+
+  deploy-ec2:
+    needs: build-and-push
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Desplegar en AWS EC2 por SSH
+        uses: appleboy/ssh-action@v1.1.0
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          script: |
+            set -e
+            docker pull ${{ secrets.DOCKERHUB_USERNAME }}/parcial2-devops:latest
+            docker stop parcial2-app || true
+            docker rm parcial2-app || true
+            docker run -d --name parcial2-app --restart unless-stopped \
+              -p 3000:3000 \
+              -e OPENOBSERVE_URL="${{ secrets.OPENOBSERVE_URL }}" \
+              -e OPENOBSERVE_ORG="${{ secrets.OPENOBSERVE_ORG }}" \
+              -e OPENOBSERVE_STREAM="app_requests" \
+              -e OPENOBSERVE_USER="${{ secrets.OPENOBSERVE_USER }}" \
+              -e OPENOBSERVE_PASS="${{ secrets.OPENOBSERVE_PASS }}" \
+              ${{ secrets.DOCKERHUB_USERNAME }}/parcial2-devops:latest

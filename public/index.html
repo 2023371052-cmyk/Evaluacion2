@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Control de Usuarios - CI/CD & Observabilidad</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet" />
+</head>
+<body class="bg-light">
+    <div class="container py-5" style="max-width: 900px;">
+        <div class="d-flex justify-content-between align-items-center pb-3 mb-4 border-bottom">
+            <div>
+                <h1 class="h4 fw-bold mb-1">Sistema de Gestión de Usuarios</h1>
+                <small class="text-muted">Acceso por roles: Administrador (CRUD) y Consulta (Solo lectura)</small>
+            </div>
+            <button id="logoutBtn" class="btn btn-outline-secondary btn-sm d-none" onclick="logout()">Cerrar sesión</button>
+        </div>
+
+        <div id="alertBox" class="alert d-none" role="alert"></div>
+
+        <!-- Vista de Login -->
+        <div id="loginSection" class="card shadow-sm p-4 mx-auto" style="max-width: 440px;">
+            <h2 class="h5 mb-3">Iniciar sesión</h2>
+            <form id="loginForm" onsubmit="handleLogin(event)" autocomplete="off">
+                <div class="mb-3">
+                    <label for="loginEmail" class="form-label">Correo electrónico</label>
+                    <input type="email" id="loginEmail" class="form-control" autocomplete="off" required placeholder="admin@uteq.edu.mx" />
+                </div>
+                <div class="mb-3">
+                    <label for="loginPassword" class="form-label">Contraseña</label>
+                    <input type="password" id="loginPassword" class="form-control" autocomplete="new-password" required placeholder="********" />
+                </div>
+                <button type="submit" id="loginSubmitBtn" class="btn btn-primary w-100">Entrar</button>
+            </form>
+            <div class="mt-3 small text-muted">
+                <div><strong>Admin:</strong> admin@uteq.edu.mx / Admin123*</div>
+                <div><strong>Consulta:</strong> visor@uteq.edu.mx / Visor123*</div>
+            </div>
+        </div>
+
+        <!-- Vista Principal Autenticada -->
+        <div id="appSection" class="d-none">
+            <div class="card shadow-sm p-3 mb-4 bg-white">
+                <div class="d-flex justify-content-between align-items-center">
+                    <div>
+                        <span>Sesión activa: <strong id="currentUserName"></strong></span>
+                        <span id="currentUserBadge" class="badge ms-2"></span>
+                    </div>
+                    <button class="btn btn-sm btn-outline-primary" onclick="loadUsers()">Actualizar lista</button>
+                </div>
+            </div>
+
+            <!-- Formulario CRUD exclusivo para admin -->
+            <div id="adminCrudCard" class="card shadow-sm p-4 mb-4 d-none">
+                <h2 class="h5 mb-3" id="formTitle">Registrar usuario</h2>
+                <form id="userForm" onsubmit="handleSaveUser(event)" autocomplete="off" class="row g-3">
+                    <input type="hidden" id="editUserId" />
+                    <div class="col-md-4">
+                        <label for="userName" class="form-label">Nombre</label>
+                        <input type="text" id="userName" class="form-control" required placeholder="Nombre completo" />
+                    </div>
+                    <div class="col-md-4">
+                        <label for="userEmail" class="form-label">Correo</label>
+                        <input type="email" id="userEmail" class="form-control" required placeholder="usuario@uteq.edu.mx" />
+                    </div>
+                    <div class="col-md-2">
+                        <label for="userRole" class="form-label">Rol</label>
+                        <select id="userRole" class="form-select">
+                            <option value="viewer">viewer</option>
+                            <option value="admin">admin</option>
+                        </select>
+                    </div>
+                    <div class="col-md-2">
+                        <label for="userPassword" class="form-label">Contraseña</label>
+                        <input type="password" id="userPassword" class="form-control" autocomplete="new-password" placeholder="Clave" />
+                    </div>
+                    <div class="col-12 d-flex gap-2">
+                        <button type="submit" id="saveUserBtn" class="btn btn-success">Guardar</button>
+                        <button type="button" id="cancelEditBtn" class="btn btn-outline-secondary d-none" onclick="resetForm()">Cancelar edición</button>
+                    </div>
+                </form>
+            </div>
+
+            <!-- Tabla de usuarios -->
+            <div class="card shadow-sm p-4">
+                <h2 class="h5 mb-3">Usuarios dados de alta</h2>
+                <div class="table-responsive">
+                    <table class="table table-bordered table-hover align-middle mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th>ID</th>
+                                <th>Nombre</th>
+                                <th>Correo</th>
+                                <th>Rol</th>
+                                <th id="actionsHeader">Acciones</th>
+                            </tr>
+                        </thead>
+                        <tbody id="usersTableBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let authToken = null;
+        let currentUser = null;
+
+        function showAlert(message, type = 'info') {
+            const box = document.getElementById('alertBox');
+            box.className = `alert alert-${type}`;
+            box.textContent = message;
+            box.classList.remove('d-none');
+        }
+
+        function hideAlert() {
+            document.getElementById('alertBox').classList.add('d-none');
+        }
+
+        function clearLoginForm() {
+            document.getElementById('loginForm').reset();
+            document.getElementById('loginEmail').value = '';
+            document.getElementById('loginPassword').value = '';
+        }
+
+        async function handleLogin(event) {
+            event.preventDefault();
+            hideAlert();
+
+            const emailInput = document.getElementById('loginEmail');
+            const passwordInput = document.getElementById('loginPassword');
+            const email = emailInput.value.trim();
+            const password = passwordInput.value;
+
+            const res = await fetch('/api/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email, password })
+            });
+            const data = await res.json();
+
+            if (!res.ok) {
+                return showAlert(data.error || 'Error al iniciar sesión', 'danger');
+            }
+
+            clearLoginForm();
+            authToken = data.token;
+            currentUser = data.user;
+            renderAuthenticatedView();
+            await loadUsers();
+        }
+
+        function renderAuthenticatedView() {
+            document.getElementById('loginSection').classList.add('d-none');
+            document.getElementById('appSection').classList.remove('d-none');
+            document.getElementById('logoutBtn').classList.remove('d-none');
+
+            document.getElementById('currentUserName').textContent = currentUser.name;
+            const badge = document.getElementById('currentUserBadge');
+            badge.textContent = currentUser.role;
+            badge.className = `badge ms-2 ${currentUser.role === 'admin' ? 'bg-primary' : 'bg-secondary'}`;
+
+            const isAdmin = currentUser.role === 'admin';
+            document.getElementById('adminCrudCard').classList.toggle('d-none', !isAdmin);
+            document.getElementById('actionsHeader').classList.toggle('d-none', !isAdmin);
+
+            if (!isAdmin) {
+                showAlert('Modo consulta: puedes ver los usuarios dados de alta, pero no tienes permisos para modificar.', 'warning');
+            }
+        }
+
+        async function loadUsers() {
+            const res = await fetch('/api/users', {
+                headers: { 'Authorization': `Bearer ${authToken}` }
+            });
+            const result = await res.json();
+
+            if (!res.ok) {
+                return showAlert(result.error || 'No se pudieron cargar los usuarios', 'danger');
+            }
+
+            const isAdmin = currentUser.role === 'admin';
+            const tbody = document.getElementById('usersTableBody');
+            tbody.innerHTML = '';
+
+            (result.data || []).forEach((u) => {
+                const tr = document.createElement('tr');
+                tr.innerHTML = `
+                    <td>${u.id}</td>
+                    <td>${u.name}</td>
+                    <td>${u.email}</td>
+                    <td><span class="badge ${u.role === 'admin' ? 'bg-primary' : 'bg-secondary'}">${u.role}</span></td>
+                    ${isAdmin ? `
+                        <td>
+                            <button class="btn btn-sm btn-warning me-1" onclick="startEdit(${u.id}, '${escapeHtml(u.name)}', '${u.role}')">Editar</button>
+                            <button class="btn btn-sm btn-danger" onclick="deleteUser(${u.id})">Eliminar</button>
+                        </td>
+                    ` : ''}
+                `;
+                tbody.appendChild(tr);
+            });
+        }
+
+        function escapeHtml(str) {
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/'/g, '&#39;')
+                .replace(/"/g, '&quot;');
+        }
+
+        function startEdit(id, name, role) {
+            document.getElementById('editUserId').value = id;
+            document.getElementById('userName').value = name;
+            document.getElementById('userRole').value = role;
+            document.getElementById('userEmail').disabled = true;
+            document.getElementById('userPassword').disabled = true;
+            document.getElementById('formTitle').textContent = `Editando usuario #${id}`;
+            document.getElementById('saveUserBtn').textContent = 'Actualizar';
+            document.getElementById('cancelEditBtn').classList.remove('d-none');
+        }
+
+        function resetForm() {
+            document.getElementById('editUserId').value = '';
+            document.getElementById('userForm').reset();
+            document.getElementById('userEmail').disabled = false;
+            document.getElementById('userPassword').disabled = false;
+            document.getElementById('formTitle').textContent = 'Registrar usuario';
+            document.getElementById('saveUserBtn').textContent = 'Guardar';
+            document.getElementById('cancelEditBtn').classList.add('d-none');
+        }
+
+        async function handleSaveUser(event) {
+            event.preventDefault();
+            hideAlert();
+
+            const id = document.getElementById('editUserId').value;
+            const name = document.getElementById('userName').value.trim();
+            const role = document.getElementById('userRole').value;
+
+            if (id) {
+                const res = await fetch(`/api/users/${id}`, {
+                    method: 'PUT',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${authToken}`
+                    },
+                    body: JSON.stringify({ name, role })
+                });
+                const data = await res.json();
+                if (!res.ok) return showAlert(data.error || 'Error al actualizar', 'danger');
+                showAlert('Usuario actualizado correctamente.', 'success');
+                resetForm();
+                await loadUsers();
+                return;
+            }
+
+            const email = document.getElementById('userEmail').value.trim();
+            const password = document.getElementById('userPassword').value;
+            if (!password) {
+                return showAlert('La contraseña es obligatoria al crear un usuario.', 'warning');
+            }
+
+            const res = await fetch('/api/users', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${authToken}`
+                },
+                body: JSON.stringify({ name, email, password, role })
+            });
+            const data = await res.json();
+            if (!res.ok) return showAlert(data.error || 'Error al crear usuario', 'danger');
+
+            showAlert('Usuario creado correctamente.', 'success');
+            resetForm();
+            await loadUsers();
+        }
+
+        async function deleteUser(id) {
+            hideAlert();
+            const res = await fetch(`/api/users/${id}`, {
+                method: 'DELETE',
+                headers: { 'Authorization': `Bearer ${authToken}` }
+            });
+            const data = await res.json();
+            if (!res.ok) return showAlert(data.error || 'No se pudo eliminar', 'danger');
+            showAlert('Usuario eliminado.', 'success');
+            await loadUsers();
+        }
+
+        async function logout() {
+            if (authToken) {
+                await fetch('/api/logout', {
+                    method: 'POST',
+                    headers: { 'Authorization': `Bearer ${authToken}` }
+                }).catch(() => {});
+            }
+            authToken = null;
+            currentUser = null;
+            resetForm();
+            clearLoginForm();
+            hideAlert();
+            document.getElementById('appSection').classList.add('d-none');
+            document.getElementById('logoutBtn').classList.add('d-none');
+            document.getElementById('loginSection').classList.remove('d-none');
+        }
+    </script>
+</body>
+</html>
