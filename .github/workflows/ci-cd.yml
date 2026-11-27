@@ -84,3 +84,6 @@ jobs:
               -e OPENOBSERVE_USER="${{ secrets.OPENOBSERVE_USER }}" \
               -e OPENOBSERVE_PASS="${{ secrets.OPENOBSERVE_PASS }}" \
               ${{ secrets.DOCKERHUB_USERNAME }}/parcial2-devops:latest
+
+
+              # esto es un comentario
