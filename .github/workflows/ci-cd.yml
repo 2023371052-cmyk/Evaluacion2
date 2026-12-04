@@ -104,3 +104,26 @@ jobs:
               -e OPENOBSERVE_USER="${{ secrets.OPENOBSERVE_USER }}" \
               -e OPENOBSERVE_PASS="${{ secrets.OPENOBSERVE_PASS }}" \
               "$CLEAN_USER/parcial2-devops:latest"
+
+      - name: Enviar estado del pipeline a OpenObserve
+        if: always()
+        env:
+          OPENOBSERVE_URL: ${{ secrets.OPENOBSERVE_URL }}
+          OPENOBSERVE_ORG: ${{ secrets.OPENOBSERVE_ORG }}
+          OPENOBSERVE_USER: ${{ secrets.OPENOBSERVE_USER }}
+          OPENOBSERVE_PASS: ${{ secrets.OPENOBSERVE_PASS }}
+          PIPELINE_STATUS: ${{ job.status }}
+        run: |
+          ORG="${OPENOBSERVE_ORG:-default}"
+          if [ -n "$OPENOBSERVE_URL" ] && [ -n "$OPENOBSERVE_USER" ] && [ -n "$OPENOBSERVE_PASS" ]; then
+            AUTH=$(printf "%s:%s" "$OPENOBSERVE_USER" "$OPENOBSERVE_PASS" | base64 | tr -d '\n')
+            TS=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+            PAYLOAD=$(cat <<EOF
+          [{"@timestamp":"$TS","timestamp":"$TS","workflow":"${{ github.workflow }}","runNumber":${{ github.run_number }},"runId":"${{ github.run_id }}","branch":"${{ github.ref_name }}","commit":"${{ github.sha }}","actor":"${{ github.actor }}","status":"$PIPELINE_STATUS"}]
+          EOF
+          )
+            curl -s -X POST "${OPENOBSERVE_URL%/}/api/${ORG}/pipeline_logs/_json" \
+              -H "Content-Type: application/json" \
+              -H "Authorization: Basic $AUTH" \
+              -d "$PAYLOAD" || true
+          fi
